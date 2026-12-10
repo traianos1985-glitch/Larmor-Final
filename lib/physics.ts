@@ -121,7 +121,7 @@ export function fmtFrequency(hz: number): { val: string; unit: string } {
 }
 
 export function fmtHzOnly(hz: number): string {
-  return hz.toLocaleString("el-GR", { minimumFractionDigits: 2, maximumFractionDigits: 10 }) + " Hz"
+  return hz.toLocaleString("el-GR", { minimumFractionDigits: 2, maximumFractionDigits: 20 }) + " Hz"
 }
 
 export function fmtLength(m: number): string {
@@ -190,12 +190,28 @@ export function isHarmonicPresent(waveform: Waveform, n: number): boolean {
   return harmonicAmplitude(waveform, n) > 0
 }
 
+/**
+ * Απόσταση της ακριβούς αρμονικής από την πλησιέστερη ρύθμιση της γεννήτριας.
+ * CH1 ρυθμίζει ακέραια Hz, ενώ CH2 ρυθμίζει πολλαπλάσια των 10 Hz.
+ */
+export function generatorError(f: number, criterion: Criterion): number {
+  switch (criterion) {
+    case "lastdig0":
+      return Math.abs(f - 10 * Math.round(f / 10))
+    case "2dec":
+    case "firstdec0":
+      return Math.abs(f - Math.round(f))
+    default:
+      return 0
+  }
+}
+
 export function satisfiesCriterion(f: number, criterion: Criterion): boolean {
   switch (criterion) {
     case "2dec":
       return true
     case "firstdec0":
-      return f % 1 < 0.1
+      return generatorError(f, criterion) < 0.1
     case "lastdig0":
       // Η ανάλυση 10 Hz αντιστοιχεί σε απόσταση έως 0.5 Hz από πολλαπλάσιο των 10 Hz.
       return Math.round(f) % 10 === 0
@@ -213,37 +229,33 @@ export function findNearestHarmonic(
   if (f0 <= 0 || targetHz <= 0) return { n: 1, f: f0 }
   const n0 = Math.max(1, Math.round(targetHz / f0))
 
-  // Για την «2dec» κάθε συχνότητα ικανοποιεί το κριτήριο, οπότε αρκεί η πλησιέστερη
-  // ΕΠΙΤΡΕΠΤΗ αρμονική στο n0 (π.χ. περιττή για τετράγωνο, μόνο n=1 για ημίτονο).
-  if (criterion === "2dec") {
-    if (isAllowed(n0)) return { n: n0, f: f0 * n0 }
-    for (let dn = 1; dn <= 250; dn++) {
-      for (const n of [n0 + dn, n0 - dn]) {
-        if (n >= 1 && isAllowed(n)) return { n, f: f0 * n }
-      }
-    }
-    return { n: n0, f: f0 * n0 }
-  }
-
-  const WINDOW = 250
+  const WINDOW = 500
   let bestN: number | null = null
+  let bestErr = Number.POSITIVE_INFINITY
   let bestDist = Number.POSITIVE_INFINITY
   for (let dn = 0; dn <= WINDOW; dn++) {
     const candidates = dn === 0 ? [n0] : [n0 + dn, n0 - dn]
     for (const n of candidates) {
       if (n < 1 || !isAllowed(n)) continue
       const f = f0 * n
-      if (satisfiesCriterion(f, criterion)) {
-        const dist = Math.abs(f - targetHz)
-        if (dist < bestDist) {
-          bestDist = dist
-          bestN = n
-        }
+      if (f > GENERATOR_MAX_HZ) continue
+      const err = generatorError(f, criterion)
+      const dist = Math.abs(f - targetHz)
+      if (err < bestErr || (err === bestErr && dist < bestDist)) {
+        bestErr = err
+        bestDist = dist
+        bestN = n
       }
     }
-    if (bestN !== null && dn > 15) break
   }
-  return bestN !== null ? { n: bestN, f: f0 * bestN } : { n: n0, f: f0 * n0 }
+  if (bestN !== null) return { n: bestN, f: f0 * bestN }
+
+  for (let dn = 0; dn <= 250; dn++) {
+    for (const n of dn === 0 ? [n0] : [n0 + dn, n0 - dn]) {
+      if (n >= 1 && isAllowed(n)) return { n, f: f0 * n }
+    }
+  }
+  return { n: n0, f: f0 * n0 }
 }
 
 /* ============================================================
@@ -460,16 +472,16 @@ export function fmtBandFrequency(f: number, criterion: Criterion): string {
   try {
     switch (criterion) {
       case "2dec":
-        return f.toLocaleString("el-GR", { minimumFractionDigits: 2, maximumFractionDigits: 10 }) + " Hz"
+        return f.toLocaleString("el-GR", { minimumFractionDigits: 2, maximumFractionDigits: 20 }) + " Hz"
       case "firstdec0":
-        return f.toLocaleString("el-GR", { minimumFractionDigits: 7, maximumFractionDigits: 10 }) + " Hz"
+        return f.toLocaleString("el-GR", { minimumFractionDigits: 7, maximumFractionDigits: 20 }) + " Hz"
       case "lastdig0":
-        return f.toLocaleString("el-GR", { minimumFractionDigits: 5, maximumFractionDigits: 8 }) + " Hz"
+        return f.toLocaleString("el-GR", { minimumFractionDigits: 5, maximumFractionDigits: 20 }) + " Hz"
       default:
-        return f.toLocaleString("el-GR", { minimumFractionDigits: 4, maximumFractionDigits: 10 }) + " Hz"
+        return f.toLocaleString("el-GR", { minimumFractionDigits: 4, maximumFractionDigits: 20 }) + " Hz"
     }
   } catch {
-    return f.toFixed(5) + " Hz"
+    return String(f) + " Hz"
   }
 }
 
